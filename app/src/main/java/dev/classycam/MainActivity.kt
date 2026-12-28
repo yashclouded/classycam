@@ -201,6 +201,8 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
     val scope = rememberCoroutineScope()
     val movie = camera.movie
     val recording = movie?.active == true
+    var boothLayout by rememberSaveable { mutableStateOf(BoothLayout.GRID) }
+    var boothOptions by rememberSaveable { mutableStateOf(false) }
     var boothFrame by remember { mutableIntStateOf(0) }
     val busy = saving || countdown > 0 || recording || boothFrame > 0
     BackHandler(recording) { movie?.stop() }
@@ -299,7 +301,7 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         delayedShot = scope.launch {
             val shots = mutableListOf<Uri>()
             try {
-                repeat(BOOTH_COUNT) { index ->
+                repeat(boothLayout.cells.size) { index ->
                     boothFrame = index + 1
                     for (second in 3 downTo 1) {
                         countdown = second
@@ -316,8 +318,8 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                     saving = false
                 }
                 saving = true
-                saveBooth(context.applicationContext, shots)
-                Toast.makeText(context, "Four photos and booth print saved", Toast.LENGTH_SHORT).show()
+                saveBooth(context.applicationContext, shots, boothLayout)
+                Toast.makeText(context, "${shots.size} photos and booth print saved", Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -443,7 +445,7 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
             if (boothFrame > 0) {
                 Button(::cancelTimer, enabled = !saving,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)) {
-                    Text("Booth $boothFrame / $BOOTH_COUNT" + if (saving) " · Saving" else " · Cancel")
+                    Text("Booth $boothFrame / ${boothLayout.cells.size}" + if (saving) " · Saving" else " · Cancel")
                 }
             }
             focus?.let { point ->
@@ -495,8 +497,14 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                     if (compatibility) Text("Compatibility mode · Camera defaults", color = ember, fontSize = 12.sp)
                 }
                 if (gallery == null && !video) {
-                    Button(::startBooth, Modifier.fillMaxWidth(), enabled = !busy && camera.ready && !camera.framing) {
-                        Text("Photo booth · 4 shots · 3s each")
+                    TextButton({ boothOptions = !boothOptions }, Modifier.fillMaxWidth()) {
+                        Text("Photo booth · ${boothLayout.title} " + if (boothOptions) "−" else "+")
+                    }
+                    if (boothOptions) {
+                        BoothLayouts(boothLayout) { boothLayout = it }
+                        Button(::startBooth, Modifier.fillMaxWidth(), enabled = !busy && camera.ready && !camera.framing) {
+                            Text("Start · ${boothLayout.cells.size} shots · 3s each")
+                        }
                     }
                 }
                 MenuSwitch("Adaptive color", "Adjust tone and warmth as the light changes.", settings.adaptive) {
