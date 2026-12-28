@@ -202,6 +202,7 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
     val movie = camera.movie
     val recording = movie?.active == true
     var boothLayout by rememberSaveable { mutableStateOf(BoothLayout.GRID) }
+    var boothSeconds by rememberSaveable { mutableIntStateOf(3) }
     var boothOptions by rememberSaveable { mutableStateOf(false) }
     var boothFrame by remember { mutableIntStateOf(0) }
     val busy = saving || countdown > 0 || recording || boothFrame > 0
@@ -303,7 +304,7 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
             try {
                 repeat(boothLayout.cells.size) { index ->
                     boothFrame = index + 1
-                    for (second in 3 downTo 1) {
+                    for (second in boothSeconds downTo 1) {
                         countdown = second
                         delay(1000)
                     }
@@ -502,8 +503,19 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                     }
                     if (boothOptions) {
                         BoothLayouts(boothLayout) { boothLayout = it }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Countdown per shot", Modifier.weight(1f), fontSize = 13.sp)
+                            Text("${boothSeconds}s", color = ember, fontWeight = FontWeight.Bold)
+                        }
+                        Slider(
+                            value = boothSeconds.toFloat(),
+                            onValueChange = { boothSeconds = it.roundToInt().coerceIn(1, 10) },
+                            valueRange = 1f..10f,
+                            steps = 8,
+                            modifier = Modifier.semantics { contentDescription = "Countdown per shot in seconds" }
+                        )
                         Button(::startBooth, Modifier.fillMaxWidth(), enabled = !busy && camera.ready && !camera.framing) {
-                            Text("Start · ${boothLayout.cells.size} shots · 3s each")
+                            Text("Start · ${boothLayout.cells.size} shots · ${boothSeconds}s each")
                         }
                     }
                 }
