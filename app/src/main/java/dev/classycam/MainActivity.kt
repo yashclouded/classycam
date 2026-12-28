@@ -67,6 +67,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -297,14 +298,17 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
     }
 
     fun startBooth() {
-        if (busy || video || gallery != null || !camera.ready || camera.framing) return
+        if (busy || boothFrame != 0 || video || gallery != null || !camera.ready || camera.framing) return
+        val seconds = boothSeconds
         dialog = false
-        delayedShot = scope.launch {
+        boothOptions = false
+        // Set the first visible countdown value in the tap handler, before the first delay.
+        delayedShot = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val shots = mutableListOf<Uri>()
             try {
                 repeat(boothLayout.cells.size) { index ->
                     boothFrame = index + 1
-                    for (second in boothSeconds downTo 1) {
+                    for (second in seconds downTo 1) {
                         countdown = second
                         delay(1000)
                     }
@@ -498,11 +502,18 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                     if (compatibility) Text("Compatibility mode · Camera defaults", color = ember, fontSize = 12.sp)
                 }
                 if (gallery == null && !video) {
-                    TextButton({ boothOptions = !boothOptions }, Modifier.fillMaxWidth()) {
-                        Text("Photo booth · ${boothLayout.title} " + if (boothOptions) "−" else "+")
+                    val canStart = !busy && camera.ready && !camera.framing
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Button(::startBooth, Modifier.weight(1f), enabled = canStart) {
+                            Text("Start booth · ${boothSeconds}s")
+                        }
+                        TextButton({ boothOptions = !boothOptions }) {
+                            Text(if (boothOptions) "Hide options" else "Options")
+                        }
                     }
+                    Text("Photo booth · ${boothLayout.title} · ${boothLayout.cells.size} shots",
+                        color = muted, fontSize = 12.sp)
                     if (boothOptions) {
-                        BoothLayouts(boothLayout) { boothLayout = it }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Countdown per shot", Modifier.weight(1f), fontSize = 13.sp)
                             Text("${boothSeconds}s", color = ember, fontWeight = FontWeight.Bold)
@@ -514,7 +525,8 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                             steps = 8,
                             modifier = Modifier.semantics { contentDescription = "Countdown per shot in seconds" }
                         )
-                        Button(::startBooth, Modifier.fillMaxWidth(), enabled = !busy && camera.ready && !camera.framing) {
+                        BoothLayouts(boothLayout) { boothLayout = it }
+                        Button(::startBooth, Modifier.fillMaxWidth(), enabled = canStart) {
                             Text("Start · ${boothLayout.cells.size} shots · ${boothSeconds}s each")
                         }
                     }
