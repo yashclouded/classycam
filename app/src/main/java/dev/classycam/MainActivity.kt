@@ -65,6 +65,8 @@ import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -199,7 +201,8 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
     val scope = rememberCoroutineScope()
     val movie = camera.movie
     val recording = movie?.active == true
-    val busy = saving || countdown > 0 || recording
+    var boothFrame by remember { mutableIntStateOf(0) }
+    val busy = saving || countdown > 0 || recording || boothFrame > 0
     BackHandler(recording) { movie?.stop() }
     BackHandler(gallery != null) { if (!saving) selected = null }
 
@@ -289,6 +292,46 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         }
         Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
     }
+
+    fun startBooth() {
+        if (busy || video || gallery != null || !camera.ready || camera.framing) return
+        dialog = false
+        delayedShot = scope.launch {
+            val shots = mutableListOf<Uri>()
+            try {
+                repeat(BOOTH_COUNT) { index ->
+                    boothFrame = index + 1
+                    for (second in 3 downTo 1) {
+                        countdown = second
+                        delay(1000)
+                    }
+                    countdown = 0
+                    saving = true
+                    val shot = suspendCancellableCoroutine<Uri> { pending ->
+                        camera.shoot(settings, flash, screen.screenFlash, collectPair) { result ->
+                            pending.resumeWith(result)
+                        }
+                    }
+                    shots.add(shot)
+                    saving = false
+                }
+                saving = true
+                saveBooth(context.applicationContext, shots)
+                Toast.makeText(context, "Four photos and booth print saved", Toast.LENGTH_SHORT).show()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("ClassyCam", "Photo booth failed", error)
+                Toast.makeText(context, "Booth stopped. Check Photos for saved shots.", Toast.LENGTH_LONG).show()
+            } finally {
+                countdown = 0
+                saving = false
+                boothFrame = 0
+            }
+        }
+    }
+
+    BackHandler(boothFrame > 0) { if (!saving) cancelTimer() }
 
     fun shutter() {
         if (recording) {
@@ -397,6 +440,12 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                             .padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
+            if (boothFrame > 0) {
+                Button(::cancelTimer, enabled = !saving,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)) {
+                    Text("Booth $boothFrame / $BOOTH_COUNT" + if (saving) " · Saving" else " · Cancel")
+                }
+            }
             focus?.let { point ->
                 Canvas(Modifier.fillMaxSize()) {
                     drawCircle(ember, 30.dp.toPx(), point, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
@@ -444,6 +493,11 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                     Text(camera.processor.rate.ifEmpty { "Measuring preview…" } + timing, color = muted,
                         fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
                     if (compatibility) Text("Compatibility mode · Camera defaults", color = ember, fontSize = 12.sp)
+                }
+                if (gallery == null && !video) {
+                    Button(::startBooth, Modifier.fillMaxWidth(), enabled = !busy && camera.ready && !camera.framing) {
+                        Text("Photo booth · 4 shots · 3s each")
+                    }
                 }
                 MenuSwitch("Adaptive color", "Adjust tone and warmth as the light changes.", settings.adaptive) {
                     settings = settings.copy(adaptive = it)
