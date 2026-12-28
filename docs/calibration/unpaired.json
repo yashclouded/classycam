@@ -1,0 +1,38 @@
+{
+  "F54": {
+    "fit": "Himalayanvision",
+    "reserved": "96 Boss",
+    "test": "Gyany4273"
+  },
+  "five": {
+    "fit": "Jordi Corbera",
+    "test": null
+  },
+  "six": {
+    "fit": "Sebastian Wallroth",
+    "test": "Luigi Apicella",
+    "meanRGBWasserstein": {
+      "static": 60.9,
+      "adaptive": 54.73,
+      "histogram": 72.82
+    }
+  },
+  "amber": {
+    "fit": "Xxplosiv",
+    "test": "Fabricio Cardenas",
+    "meanRGBWasserstein": {
+      "static": 47.66,
+      "adaptive": 46.83,
+      "histogram": 41.36
+    }
+  },
+  "silver": {
+    "fit": "Adriskala",
+    "test": "Xabier Armendaritz",
+    "meanRGBWasserstein": {
+      "static": 57.79,
+      "adaptive": 48.25,
+      "histogram": 72.59
+    }
+  }
+}

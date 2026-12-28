@@ -1,0 +1,92 @@
+[
+  {
+    "page": "https://commons.wikimedia.org/wiki/File:Kenyan_navy_Captain,_2010.JPG",
+    "file": "https://upload.wikimedia.org/wikipedia/commons/e/e6/Kenyan_navy_Captain%2C_2010.JPG",
+    "author": "Maria Lohmeyer, U.S. Navy",
+    "license": "Public domain",
+    "terms": "https://commons.wikimedia.org/wiki/File:Kenyan_navy_Captain,_2010.JPG",
+    "exif": {
+      "Make": "NIKON CORPORATION",
+      "Model": "NIKON D60",
+      "Software": "Ver.1.01",
+      "ExposureTime": "10/2500",
+      "FNumber": "80/10",
+      "ISOSpeedRatings": "100",
+      "DateTimeOriginal": "2010:03:07 18:35:51",
+      "Flash": "0",
+      "FocalLength": "460/10",
+      "ColorSpace": "1",
+      "CustomRendered": "0",
+      "WhiteBalance": "0",
+      "FocalLengthIn35mmFilm": "69",
+      "SceneCaptureType": "0"
+    }
+  },
+  {
+    "page": "https://commons.wikimedia.org/wiki/File:Army_Selfie_(12438666624).jpg",
+    "file": "https://upload.wikimedia.org/wikipedia/commons/6/66/Army_Selfie_%2812438666624%29.jpg",
+    "author": "The U.S. Army",
+    "license": "Public domain",
+    "terms": "https://commons.wikimedia.org/wiki/File:Army_Selfie_(12438666624).jpg",
+    "exif": {
+      "Make": "NIKON CORPORATION",
+      "Model": "NIKON D300S",
+      "Software": "Ver.1.00",
+      "ExposureTime": "10/800",
+      "FNumber": "45/10",
+      "ISOSpeedRatings": "400",
+      "DateTimeOriginal": "2014:02:07 16:23:29",
+      "Flash": "0",
+      "FocalLength": "170/10",
+      "ColorSpace": "65535",
+      "CustomRendered": "0",
+      "WhiteBalance": "0",
+      "FocalLengthIn35mmFilm": "25",
+      "SceneCaptureType": "0"
+    }
+  },
+  {
+    "page": "https://commons.wikimedia.org/wiki/File:Friendly_discussion.jpg",
+    "file": "https://upload.wikimedia.org/wikipedia/commons/c/c7/Friendly_discussion.jpg",
+    "author": "Joe Zachs",
+    "license": "CC BY 2.0",
+    "terms": "https://creativecommons.org/licenses/by/2.0",
+    "exif": {
+      "Make": "NIKON",
+      "Model": "E4300",
+      "Software": "E4300v1.5",
+      "CustomRendered": "0",
+      "WhiteBalance": "0",
+      "FocalLengthIn35mmFilm": "38",
+      "SceneCaptureType": "0",
+      "ExposureTime": "10/300",
+      "FNumber": "28/10",
+      "ISOSpeedRatings": "100",
+      "DateTimeOriginal": "2005:10:14 16:25:56",
+      "Flash": "9",
+      "FocalLength": "80/10",
+      "ColorSpace": "1"
+    }
+  },
+  {
+    "page": "https://commons.wikimedia.org/wiki/File:Lima_e_Ruy_and_friends_selfie_20180526.jpg",
+    "file": "https://upload.wikimedia.org/wikipedia/commons/2/21/Lima_e_Ruy_and_friends_selfie_20180526.jpg",
+    "author": "Tonnyking Lima",
+    "license": "CC BY-SA 4.0",
+    "terms": "https://creativecommons.org/licenses/by-sa/4.0",
+    "exif": {
+      "Model": "ASUS_X00DDA",
+      "Make": "asus",
+      "ColorSpace": "1",
+      "FNumber": "220/100",
+      "FocalLength": "242/100",
+      "FocalLengthIn35mmFilm": "0",
+      "SceneCaptureType": "0",
+      "WhiteBalance": "0",
+      "DateTimeOriginal": "2018:05:26 19:54:02",
+      "Flash": "16",
+      "ISOSpeedRatings": "1250",
+      "ExposureTime": "1/15"
+    }
+  }
+]
