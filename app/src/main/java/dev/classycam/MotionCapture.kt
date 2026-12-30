@@ -159,4 +159,3 @@ internal class MotionEncoder(val size: Size) : Closeable {
         }
     }
 }
-

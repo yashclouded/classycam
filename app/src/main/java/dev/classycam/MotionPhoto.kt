@@ -211,4 +211,3 @@ internal fun saveMotionPhoto(context: Context, photo: Bitmap, now: LocalDateTime
         video?.delete()
     }
 }
-
