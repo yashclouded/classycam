@@ -397,7 +397,7 @@ class Renderer(private val look: Look, private val live: Boolean, legacySampler:
             stamp.recycle()
             stampKey = "$short/$label"
         }
-        val margin = 0.024f * short
+        val margin = stampMargin(short)
         val origin = glGetUniformLocation(finish, "stampOrigin")
         val dimensions = glGetUniformLocation(finish, "stampSize")
         if (label.isEmpty()) glUniform2f(origin, 2f, 2f)

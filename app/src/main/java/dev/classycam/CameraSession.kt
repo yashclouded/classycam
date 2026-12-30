@@ -326,8 +326,8 @@ class CameraSession(
         camera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
     }
 
-    fun shoot(settings: Settings, flash: Int, screen: ImageCapture.ScreenFlash?, collectPair: Boolean,
-              complete: (Result<Uri>) -> Unit) {
+    internal fun shoot(settings: Settings, flash: Int, screen: ImageCapture.ScreenFlash?, collectPair: Boolean,
+                       booth: PhotoBooth? = null, complete: (Result<Uri>) -> Unit) {
         val still = capture
         if (closed || !ready || framing || still == null) {
             complete(Result.failure(IOException("Camera is not ready")))
@@ -349,17 +349,19 @@ class CameraSession(
             override fun onCaptureSuccess(image: ImageProxy) {
                 val result = runCatching {
                     image.use { frame ->
+                        val label = settings.label(now)
                         val source = frame.toBitmap()
                         val output = try {
                             val gl = photoRenderer ?: Renderer(look, live = false).also { photoRenderer = it }
                             val lit = mode == ImageCapture.FLASH_MODE_ON || mode == ImageCapture.FLASH_MODE_SCREEN ||
                                 (mode == ImageCapture.FLASH_MODE_AUTO && flashAt == frame.imageInfo.timestamp)
                             gl.photo(source, frame.cropRect, frame.imageInfo.rotationDegrees,
-                                selfie, settings.copy(flashLit = lit), settings.label(now), cropZoom)
+                                selfie, settings.copy(flashLit = lit), if (booth == null) label else "", cropZoom)
                         } finally {
                             source.recycle()
                         }
                         val photo = try {
+                            booth?.add(output, label)
                             save(context, output, now)
                         } finally {
                             output.recycle()
