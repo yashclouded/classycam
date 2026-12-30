@@ -107,12 +107,16 @@ class MainActivity : ComponentActivity() {
             val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                 allowed = granted()
             }
+            val library = remember { MemoryStore(applicationContext) }
+            var browseWithoutCamera by rememberSaveable { mutableStateOf(false) }
             MaterialTheme(colorScheme = darkColorScheme(primary = ember, onPrimary = ink,
                 background = ink, surface = panel, onSurface = paper, onBackground = paper,
                 secondaryContainer = Color(0xff73361f), onSecondaryContainer = paper,
                 surfaceVariant = Color(0xff474640), onSurfaceVariant = muted, outline = muted)) {
                 Surface(Modifier.fillMaxSize(), color = ink, contentColor = paper) {
-                    if (allowed) CameraScreen(window) { wide ->
+                    if (browseWithoutCamera) {
+                        MemoryGallery(library) { browseWithoutCamera = false }
+                    } else if (allowed) CameraScreen(window, library) { wide ->
                         requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                             else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     }
@@ -125,6 +129,10 @@ class MainActivity : ComponentActivity() {
                             textAlign = TextAlign.Center, color = muted)
                         Spacer(Modifier.height(24.dp))
                         Button(onClick = { request.launch(permissions) }) { Text("Allow access") }
+                        TextButton(onClick = { browseWithoutCamera = true },
+                            modifier = Modifier.semantics { contentDescription = "Open memory rolls" }) {
+                            Text("Open memory rolls")
+                        }
                         TextButton(onClick = {
                             startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.parse("package:$packageName")))
@@ -153,11 +161,11 @@ internal fun Wordmark(color: Color = paper) {
 }
 
 @Composable
-private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit) {
+private fun CameraScreen(window: android.view.Window, library: MemoryStore, rotate: (Boolean) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val look = remember { Look(context) }
-    var settings by rememberSaveable { mutableStateOf(Settings()) }
+    var settings by rememberSaveable { mutableStateOf(library.activeCamera?.settings ?: Settings()) }
     var front by rememberSaveable { mutableStateOf(false) }
     var video by rememberSaveable { mutableStateOf(false) }
     var mic by rememberSaveable { mutableStateOf(false) }
@@ -169,6 +177,20 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
     var flash by rememberSaveable { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
     var timer by rememberSaveable { mutableIntStateOf(0) }
     var collectPair by rememberSaveable { mutableStateOf(false) }
+    var showMemories by rememberSaveable { mutableStateOf(false) }
+    var showPersonal by rememberSaveable { mutableStateOf(false) }
+    if (showMemories) {
+        MemoryGallery(library) { showMemories = false }
+        return // Dispose the camera graph while browsing.
+    }
+    if (showPersonal) {
+        PersonalCameras(library, look, settings, apply = { recipe ->
+            settings = recipe
+            flash = if (look.presets[recipe.preset].flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+            showPersonal = false
+        }, dismiss = { showPersonal = false })
+        return
+    }
     var trial by rememberSaveable { mutableStateOf(false) }
     if (trial) {
         ColorTrial(look, settings.preset) { trial = false }
@@ -215,7 +237,8 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
 
     fun choose(index: Int) {
         shelf = false
-        if (busy || index == settings.preset) return
+        if (busy || index == settings.preset && library.activeCamera == null) return
+        library.selectCamera(null)
         flash = if (look.presets[index].flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
         settings = settings.copy(preset = index, manualZoom = null)
         view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -285,7 +308,26 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         }
     }
 
-    fun completed(result: Result<Uri>) {
+    // Snapshot collection and recipe at shutter time, not when CameraX finishes saving.
+    fun indexCapture(options: Settings): (Uri, String) -> Unit {
+        val rollId = library.activeRoll?.id
+        val cameraName = library.activeCamera?.name
+        val capturedAt = System.currentTimeMillis()
+        return { uri, kind ->
+            try {
+                library.record(uri, options, kind = kind, rollId = rollId,
+                    cameraName = cameraName, capturedAt = capturedAt)
+            } catch (e: Exception) {
+                Log.e("ClassyCam", "Saved media could not be indexed", e)
+                Toast.makeText(context.applicationContext, "Saved to device, but not added to memory rolls.",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun completed(result: Result<Uri>, index: (Uri, String) -> Unit) {
+        val uri = result.getOrNull() ?: (result.exceptionOrNull() as? PairSaveException)?.photo
+        if (uri != null) index(uri, "photo")
         saving = false
         result.exceptionOrNull()?.let { Log.e("ClassyCam", "Save failed", it) }
         val message = when {
@@ -318,12 +360,19 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                     countdown = 0
                     saving = true
                     // CameraX owns the frame until its callback. Don't recycle the print mid-draw.
+                    val options = settings
+                    val indexPhoto = indexCapture(options)
                     suspendCoroutine<Uri> { pending ->
-                        camera.shoot(settings, flash, screen.screenFlash, collectPair, booth, pending::resumeWith)
+                        camera.shoot(options, flash, screen.screenFlash, collectPair, booth) { result ->
+                            val uri = result.getOrNull() ?: (result.exceptionOrNull() as? PairSaveException)?.photo
+                            if (uri != null) indexPhoto(uri, "photo")
+                            pending.resumeWith(result)
+                        }
                     }
                     ensureActive()
                 }
-                withContext(Dispatchers.IO) { booth.save() }
+                val indexPrint = indexCapture(settings)
+                indexPrint(withContext(Dispatchers.IO) { booth.save() }, "photo")
                 Toast.makeText(context, "$shots photos and booth print saved", Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -353,8 +402,9 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
             if (!galleryReady || saving) return
             saving = true
             val options = settings
+            val indexPhoto = indexCapture(options)
             scope.launch {
-                completed(withContext(Dispatchers.IO) { runCatching { saveCopy(look, gallery, options) } })
+                completed(withContext(Dispatchers.IO) { runCatching { saveCopy(look, gallery, options) } }, indexPhoto)
             }
             return
         }
@@ -369,11 +419,13 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                 delay(1000)
                 countdown--
             }
+            val options = settings
+            val indexMedia = indexCapture(options)
             if (video) {
-                if (camera.ready) movie?.start(mic)
+                if (camera.ready) movie?.start(mic) { indexMedia(it, "video") }
             } else {
                 saving = true
-                camera.shoot(settings, flash, screen.screenFlash, collectPair, complete = ::completed)
+                camera.shoot(options, flash, screen.screenFlash, collectPair) { completed(it, indexMedia) }
             }
         }
     }
@@ -488,10 +540,12 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                 else if (context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) mic = true
                 else requestMic.launch(RECORD_AUDIO)
             },
-            zoom = { setZoom((settings.manualZoom ?: camera.zoom) + it) })
+            zoom = { setZoom((settings.manualZoom ?: camera.zoom) + it) },
+            openRolls = { if (!busy) showMemories = true }, activeRollName = library.activeRoll?.name)
     }
     if (camera.screenFlash && saving) AndroidView({ screen }, Modifier.fillMaxSize())
-    if (shelf) CameraShelf(look.presets, settings.preset, ::choose) { shelf = false }
+    if (shelf) CameraShelf(look.presets, settings.preset, ::choose,
+        openPersonal = { if (!busy) { shelf = false; showPersonal = true } }) { shelf = false }
     if (dialog) {
         Dialog({ dialog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).widthIn(max = 452.dp).fillMaxWidth()
