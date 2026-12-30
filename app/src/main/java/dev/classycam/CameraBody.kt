@@ -77,11 +77,12 @@ internal fun CameraBody(
                 Box(Modifier.width(panelWidth).fillMaxHeight().background(deck)) { controls() }
             }
         } else {
+            val deckHeight = (maxHeight * .34f).coerceIn(232.dp, 268.dp)
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.SpaceEvenly) { rail(false) }
                 frame(Modifier.weight(1f).fillMaxWidth())
-                Box(Modifier.fillMaxWidth().height((maxHeight * .34f).coerceIn(232.dp, 268.dp))
+                Box(Modifier.fillMaxWidth().height(deckHeight)
                     .background(deck), contentAlignment = Alignment.Center) { controls() }
             }
         }
@@ -114,7 +115,7 @@ internal fun CameraKey(
 @Composable
 private fun Choice(text: String, selected: Boolean, enabled: Boolean, click: () -> Unit) {
     Box(Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)
-        .clip(RoundedCornerShape(50)).selectable(selected, enabled, Role.RadioButton, click),
+        .clip(RoundedCornerShape(50)).selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = click),
         contentAlignment = Alignment.Center) {
         Text(text, Modifier.background(if (selected) ivory else Color.Transparent, CircleShape)
             .padding(horizontal = 8.dp, vertical = 4.dp),
