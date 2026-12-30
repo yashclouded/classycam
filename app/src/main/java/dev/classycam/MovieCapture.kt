@@ -38,7 +38,7 @@ internal class MovieCapture(private val context: Context, rotation: Int, small: 
 
     private fun message(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
-    fun start(mic: Boolean) {
+    fun start(mic: Boolean, onSaved: (Uri) -> Unit = {}) {
         if (active) return
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, LocalDateTime.now()
@@ -68,6 +68,7 @@ internal class MovieCapture(private val context: Context, rotation: Int, small: 
                     val empty = uri == Uri.EMPTY || event.recordingStats.numBytesRecorded == 0L ||
                         event.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA
                     if (empty && uri != Uri.EMPTY) runCatching { context.contentResolver.delete(uri, null, null) }
+                    if (!empty) onSaved(uri)
                     message(when {
                         empty -> "No video saved. Check camera access and free space."
                         event.hasError() -> "Recording was interrupted. Check the clip in your gallery."

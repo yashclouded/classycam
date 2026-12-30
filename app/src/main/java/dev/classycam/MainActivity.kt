@@ -69,6 +69,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -78,11 +79,16 @@ import java.util.Locale
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.roundToInt
 
-internal val ember = Color(0xffff6b30)
-internal val paper = Color(0xfffff4de)
-internal val ink = Color(0xff121210)
-internal val muted = Color(0xffbebcb2)
-internal val panel = Color(0xff282824)
+internal val ember = Color(0xffd0dead)
+internal val paper = Color(0xfff7f5ef)
+internal val ink = Color(0xff151917)
+internal val muted = Color(0xffbac1b9)
+internal val panel = Color(0xff202522)
+
+class ClassyCamApplication : android.app.Application() {
+    // A save may finish on the old activity after rotation. All activities must see one index.
+    internal val library by lazy { MemoryStore(this) }
+}
 
 class MainActivity : ComponentActivity() {
     private val permissions = if (Build.VERSION.SDK_INT <= 28) arrayOf(CAMERA, WRITE_EXTERNAL_STORAGE) else arrayOf(CAMERA)
@@ -107,12 +113,16 @@ class MainActivity : ComponentActivity() {
             val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                 allowed = granted()
             }
+            val library = (application as ClassyCamApplication).library
+            var browseWithoutCamera by rememberSaveable { mutableStateOf(false) }
             MaterialTheme(colorScheme = darkColorScheme(primary = ember, onPrimary = ink,
                 background = ink, surface = panel, onSurface = paper, onBackground = paper,
-                secondaryContainer = Color(0xff73361f), onSecondaryContainer = paper,
+                secondaryContainer = Color(0xff45553a), onSecondaryContainer = paper,
                 surfaceVariant = Color(0xff474640), onSurfaceVariant = muted, outline = muted)) {
                 Surface(Modifier.fillMaxSize(), color = ink, contentColor = paper) {
-                    if (allowed) CameraScreen(window) { wide ->
+                    if (browseWithoutCamera) {
+                        MemoryGallery(library) { browseWithoutCamera = false }
+                    } else if (allowed) CameraScreen(window, library) { wide ->
                         requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                             else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     }
@@ -125,6 +135,10 @@ class MainActivity : ComponentActivity() {
                             textAlign = TextAlign.Center, color = muted)
                         Spacer(Modifier.height(24.dp))
                         Button(onClick = { request.launch(permissions) }) { Text("Allow access") }
+                        TextButton(onClick = { browseWithoutCamera = true },
+                            modifier = Modifier.semantics { contentDescription = "Open memory rolls" }) {
+                            Text("Open memory rolls")
+                        }
                         TextButton(onClick = {
                             startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.parse("package:$packageName")))
@@ -153,11 +167,11 @@ internal fun Wordmark(color: Color = paper) {
 }
 
 @Composable
-private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit) {
+private fun CameraScreen(window: android.view.Window, library: MemoryStore, rotate: (Boolean) -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val look = remember { Look(context) }
-    var settings by rememberSaveable { mutableStateOf(Settings()) }
+    var settings by rememberSaveable { mutableStateOf(library.activeCamera?.settings ?: Settings()) }
     var front by rememberSaveable { mutableStateOf(false) }
     var video by rememberSaveable { mutableStateOf(false) }
     var mic by rememberSaveable { mutableStateOf(false) }
@@ -166,9 +180,27 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         if (!granted) Toast.makeText(context, "Microphone off. Video will be silent.", Toast.LENGTH_SHORT).show()
     }
     var selected by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var flash by rememberSaveable { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
+    var flash by rememberSaveable { mutableIntStateOf(if (look.presets[settings.preset].flash)
+        ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF) }
     var timer by rememberSaveable { mutableIntStateOf(0) }
     var collectPair by rememberSaveable { mutableStateOf(false) }
+    var motion by rememberSaveable { mutableStateOf(false) }
+    var boothLayout by rememberSaveable { mutableStateOf(BoothLayout.GRID) }
+    var boothSeconds by rememberSaveable { mutableIntStateOf(3) }
+    var showMemories by rememberSaveable { mutableStateOf(false) }
+    var showPersonal by rememberSaveable { mutableStateOf(false) }
+    if (showMemories) {
+        MemoryGallery(library) { showMemories = false }
+        return // Dispose the camera graph while browsing.
+    }
+    if (showPersonal) {
+        PersonalCameras(library, look, settings, apply = { recipe ->
+            settings = recipe
+            flash = if (look.presets[recipe.preset].flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+            showPersonal = false
+        }, dismiss = { showPersonal = false })
+        return
+    }
     var trial by rememberSaveable { mutableStateOf(false) }
     if (trial) {
         ColorTrial(look, settings.preset) { trial = false }
@@ -203,11 +235,10 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
     val scope = rememberCoroutineScope()
     val movie = camera.movie
     val recording = movie?.active == true
-    var boothLayout by rememberSaveable { mutableStateOf(BoothLayout.GRID) }
-    var boothSeconds by rememberSaveable { mutableIntStateOf(3) }
     var boothOptions by rememberSaveable { mutableStateOf(false) }
     var boothFrame by remember { mutableIntStateOf(0) }
     val busy = saving || countdown > 0 || recording || boothFrame > 0
+    var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     BackHandler(recording) { movie?.stop() }
     BackHandler(gallery != null) { if (!saving) selected = null }
 
@@ -215,7 +246,8 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
 
     fun choose(index: Int) {
         shelf = false
-        if (busy || index == settings.preset) return
+        if (busy || index == settings.preset && library.activeCamera == null) return
+        library.selectCamera(null)
         flash = if (look.presets[index].flash) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
         settings = settings.copy(preset = index, manualZoom = null)
         view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -245,7 +277,10 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         }
         displays.registerDisplayListener(listener, null)
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) foreground = true
             if (event == Lifecycle.Event.ON_PAUSE) {
+                foreground = false
+                camera.processor.motionEnabled = false
                 cancelTimer()
                 camera.movie?.stop()
                 if (camera.torch) camera.light(false)
@@ -262,6 +297,7 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         if (gallery == null) preview.doOnLayout { camera.start(owner, preview, rotation) }
         onDispose {
             cancelTimer()
+            camera.processor.motionEnabled = false
             camera.close()
         }
     }
@@ -269,6 +305,8 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         val lit = if (video) camera.torch else camera.flashAvailable && flash != ImageCapture.FLASH_MODE_OFF &&
             (camera.screenFlash || flash == ImageCapture.FLASH_MODE_ON)
         camera.processor.settings = settings.copy(flashLit = lit)
+        camera.processor.motionEnabled = motion && foreground && !video && gallery == null &&
+            boothFrame == 0 && !shelf && !dialog && !details
     }
     LaunchedEffect(camera, settings.preset, settings.matchLens, settings.manualZoom) { camera.setFraming() }
     LaunchedEffect(camera, settings.stamp, settings.order, settings.showTime, settings.date) {
@@ -285,12 +323,34 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         }
     }
 
-    fun completed(result: Result<Uri>) {
+    // Snapshot collection and recipe at shutter time, not when CameraX finishes saving.
+    fun indexCapture(options: Settings): (Uri, String) -> Unit {
+        val rollId = library.activeRoll?.id
+        val cameraName = library.activeCamera?.name
+        val capturedAt = System.currentTimeMillis()
+        return { uri, kind ->
+            try {
+                library.record(uri, options, kind = kind, rollId = rollId,
+                    cameraName = cameraName, capturedAt = capturedAt)
+            } catch (e: Exception) {
+                Log.e("ClassyCam", "Saved media could not be indexed", e)
+                Toast.makeText(context.applicationContext, "Saved to device, but not added to memory rolls.",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun completed(result: Result<Uri>, index: (Uri, String) -> Unit, requestedMotion: Boolean = false) {
+        val uri = result.getOrNull() ?: (result.exceptionOrNull() as? PairSaveException)?.photo
+        val animated = uri != null && uri == camera.lastMotionUri
+        if (uri != null) index(uri, if (animated) "motion" else "photo")
         saving = false
         result.exceptionOrNull()?.let { Log.e("ClassyCam", "Save failed", it) }
         val message = when {
             result.exceptionOrNull() is PairSaveException -> "Photo saved. Couldn’t save the original JPEG."
             result.isFailure -> "Photo not saved. Check free space and photo access."
+            animated -> if (collectPair) "Motion photo and original JPEG saved" else "Motion photo saved"
+            requestedMotion -> "Still saved. Motion was unavailable for this shot."
             collectPair && gallery == null -> "Photo and original JPEG saved"
             Build.VERSION.SDK_INT >= 29 -> "Saved to Pictures/ClassyCam"
             else -> "Saved to Photos"
@@ -318,12 +378,19 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                     countdown = 0
                     saving = true
                     // CameraX owns the frame until its callback. Don't recycle the print mid-draw.
+                    val options = settings
+                    val indexPhoto = indexCapture(options)
                     suspendCoroutine<Uri> { pending ->
-                        camera.shoot(settings, flash, screen.screenFlash, collectPair, booth, pending::resumeWith)
+                        camera.shoot(options, flash, screen.screenFlash, collectPair, booth) { result ->
+                            val uri = result.getOrNull() ?: (result.exceptionOrNull() as? PairSaveException)?.photo
+                            if (uri != null) indexPhoto(uri, "photo")
+                            pending.resumeWith(result)
+                        }
                     }
                     ensureActive()
                 }
-                withContext(Dispatchers.IO) { booth.save() }
+                val indexPrint = indexCapture(settings)
+                finishMediaSave({ booth.save() }) { indexPrint(it, "photo") }
                 Toast.makeText(context, "$shots photos and booth print saved", Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -353,8 +420,11 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
             if (!galleryReady || saving) return
             saving = true
             val options = settings
+            val indexPhoto = indexCapture(options)
             scope.launch {
-                completed(withContext(Dispatchers.IO) { runCatching { saveCopy(look, gallery, options) } })
+                finishMediaSave({ runCatching { saveCopy(look, gallery, options) } }) {
+                    completed(it, indexPhoto)
+                }
             }
             return
         }
@@ -369,17 +439,33 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                 delay(1000)
                 countdown--
             }
+            val options = settings
+            val indexMedia = indexCapture(options)
             if (video) {
-                if (camera.ready) movie?.start(mic)
+                if (camera.ready) movie?.start(mic) { indexMedia(it, "video") }
             } else {
                 saving = true
-                camera.shoot(settings, flash, screen.screenFlash, collectPair, complete = ::completed)
+                val requestedMotion = motion
+                camera.shoot(options, flash, screen.screenFlash, collectPair) { completed(it, indexMedia, requestedMotion) }
             }
         }
     }
 
     val rail = @Composable { wide: Boolean ->
         if (gallery == null) {
+            if (!video) {
+                val state = when {
+                    !motion -> "off"
+                    camera.processor.motionUnavailable -> "unavailable"
+                    camera.processor.motionReady -> "ready"
+                    else -> "warming"
+                }
+                CameraKey(R.drawable.motion, when (state) {
+                    "unavailable" -> "STILL"
+                    "warming" -> "WARMING"
+                    else -> "MOTION"
+                }, "Motion photo $state", !busy, motion && !camera.processor.motionUnavailable) { motion = !motion }
+            }
             val off = !camera.flashAvailable || if (video) !camera.torch else flash == ImageCapture.FLASH_MODE_OFF
             val auto = !video && !camera.screenFlash && flash == ImageCapture.FLASH_MODE_AUTO
             val mode = when { !camera.flashAvailable -> "unavailable"; off -> "off"; auto -> "auto"; else -> "on" }
@@ -488,10 +574,13 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
                 else if (context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) mic = true
                 else requestMic.launch(RECORD_AUDIO)
             },
-            zoom = { setZoom((settings.manualZoom ?: camera.zoom) + it) })
+            zoom = { setZoom((settings.manualZoom ?: camera.zoom) + it) },
+            openRolls = { if (!busy) showMemories = true }, activeRollName = library.activeRoll?.name,
+            activeCameraName = library.activeCamera?.name)
     }
     if (camera.screenFlash && saving) AndroidView({ screen }, Modifier.fillMaxSize())
-    if (shelf) CameraShelf(look.presets, settings.preset, ::choose) { shelf = false }
+    if (shelf) CameraShelf(look.presets, settings.preset, ::choose,
+        openPersonal = { if (!busy) { shelf = false; showPersonal = true } }) { shelf = false }
     if (dialog) {
         Dialog({ dialog = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).widthIn(max = 452.dp).fillMaxWidth()
@@ -559,6 +648,15 @@ private fun CameraScreen(window: android.view.Window, rotate: (Boolean) -> Unit)
         }
     }
     if (details) DateSettings(settings, look, if (gallery == null) camera.report else null, { settings = it }, { details = false })
+}
+
+// Once MediaStore publication starts, returning to the camera or recreating
+// the activity must not cancel the index write after a file has been saved.
+// The completion runs on the initiating dispatcher (the camera's main thread).
+internal suspend fun <T> finishMediaSave(save: suspend () -> T, complete: (T) -> Unit) {
+    withContext(NonCancellable) {
+        complete(withContext(Dispatchers.IO) { save() })
+    }
 }
 
 @Composable
