@@ -111,24 +111,13 @@ internal fun CameraMiniature(model: Preset, modifier: Modifier) {
 internal fun ShutterDial(pressed: Boolean, enabled: Boolean, modifier: Modifier, video: Boolean = false) {
     Canvas(modifier.aspectRatio(1f)) {
         val r = size.minDimension / 2
-        drawCircle(Color.Black.copy(alpha = .26f), r, center + Offset(0f, r * .036f))
-        drawCircle(Brush.sweepGradient(steel, center), r)
-        drawCircle(rubber, .973f * r)
-        for (i in 0..71) rotate(i * 5f) {
-            drawLine(if (i % 6 == 0) Color(0xffeadfce) else Color(0xff84827d),
-                center + Offset(0f, r * if (i % 6 == 0) .82f else .88f),
-                center + Offset(0f, r * .935f), r * .019f)
+        val edge = if (enabled) Color(0xFFF7F5EF) else Color(0xFF838B81)
+        val fill = when {
+            !enabled -> Color(0xFF788077)
+            video -> Color(0xFFE15A4E)
+            else -> edge
         }
-        drawCircle(Brush.sweepGradient(steel, center), r * .78f)
-        drawCircle(Color(0x80181816), r * .72f, style = Stroke(r * .012f))
-        drawCircle(rubber, r * .67f)
-        val top = when { !enabled -> Color(0xffb1a99e); pressed -> Color(0xffd34811)
-            video -> Color(0xffff514c); else -> Color(0xffff8e4b) }
-        val bottom = when { !enabled -> Color(0xff77716b); video -> Color(0xffac0f1a); else -> Color(0xffc33508) }
-        val cap = if (pressed) .575f else .61f
-        drawCircle(Brush.verticalGradient(listOf(top, lerp(top, bottom, .25f), bottom),
-            r * .4f, r * 1.6f), cap * r)
-        drawCircle(Color.White.copy(alpha = .46f), (cap - .012f) * r, style = Stroke(.018f * r))
-        drawCircle(Color.Black.copy(alpha = .16f), (cap - .067f) * r, style = Stroke(.01f * r))
+        drawCircle(edge, r * .95f, style = Stroke(r * .055f))
+        drawCircle(fill, r * if (pressed) .73f else .81f)
     }
 }
