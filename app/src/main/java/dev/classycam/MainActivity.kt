@@ -69,6 +69,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -389,7 +390,7 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
                     ensureActive()
                 }
                 val indexPrint = indexCapture(settings)
-                indexPrint(withContext(Dispatchers.IO) { booth.save() }, "photo")
+                finishMediaSave({ booth.save() }) { indexPrint(it, "photo") }
                 Toast.makeText(context, "$shots photos and booth print saved", Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -421,7 +422,9 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
             val options = settings
             val indexPhoto = indexCapture(options)
             scope.launch {
-                completed(withContext(Dispatchers.IO) { runCatching { saveCopy(look, gallery, options) } }, indexPhoto)
+                finishMediaSave({ runCatching { saveCopy(look, gallery, options) } }) {
+                    completed(it, indexPhoto)
+                }
             }
             return
         }
@@ -645,6 +648,15 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
         }
     }
     if (details) DateSettings(settings, look, if (gallery == null) camera.report else null, { settings = it }, { details = false })
+}
+
+// Once MediaStore publication starts, returning to the camera or recreating
+// the activity must not cancel the index write after a file has been saved.
+// The completion runs on the initiating dispatcher (the camera's main thread).
+internal suspend fun <T> finishMediaSave(save: suspend () -> T, complete: (T) -> Unit) {
+    withContext(NonCancellable) {
+        complete(withContext(Dispatchers.IO) { save() })
+    }
 }
 
 @Composable
