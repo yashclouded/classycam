@@ -6,6 +6,8 @@ import android.opengl.GLES30.glDeleteTextures
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Log
+import android.util.Size
 import android.view.Surface
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.SurfaceOutput
@@ -16,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.Closeable
 import java.util.concurrent.Executor
+import java.util.concurrent.CompletableFuture
 import kotlin.math.roundToInt
 
 class ViewfinderEffect(look: Look, compatibility: Boolean, private val video: Boolean,
@@ -27,7 +30,7 @@ class ViewfinderEffect(look: Look, compatibility: Boolean, private val video: Bo
         executor, this@ViewfinderEffect, { failure(it) }) {}
     var videoRotation = 0
     var videoMirror = false
-    private val renderer = lazy { Renderer(look, true, compatibility, videoRotation, videoMirror) }
+    private val renderer = lazy { Renderer(look, true, compatibility, videoRotation, videoMirror, recordable = !video) }
     private val outputs = mutableMapOf<SurfaceOutput, EGLSurface>()
     private var active: SurfaceTexture? = null
     private var inputs = 0
@@ -40,12 +43,119 @@ class ViewfinderEffect(look: Look, compatibility: Boolean, private val video: Bo
     var rate by mutableStateOf("")
         private set
 
+    @Volatile var motionEnabled = false
+        set(value) {
+            if (field == value) return
+            field = value
+            handler.post {
+                stopMotion()
+                motionUnavailable = false
+            }
+        }
+    var motionReady by mutableStateOf(false)
+        private set
+    var motionUnavailable by mutableStateOf(false)
+        private set
+    private var motionEncoder: MotionEncoder? = null
+    private var motionWindow: EGLSurface? = null
+    private var motionSource: Size? = null
+    private var motionStyle: Pair<Settings, Float>? = null
+    private data class PendingMotion(val timestamp: Long, val result: CompletableFuture<MotionClip?>)
+    private val pending = mutableListOf<PendingMotion>()
+
+    // CameraX ImageCapture and SurfaceTexture use the camera's timestamps, so
+    // the JPEG is paired to the actual exposure, not the UI tap or JPEG latency.
+    internal fun captureMotion(shutterNs: Long): CompletableFuture<MotionClip?> {
+        val result = CompletableFuture<MotionClip?>()
+        if (!motionEnabled || video || shutterNs <= 0 || !handler.post {
+                if (!motionEnabled || closing || motionEncoder?.ready != true) result.complete(null)
+                else {
+                    val request = PendingMotion(shutterNs, result)
+                    pending += request
+                    drainMotion()
+                    handler.postDelayed({
+                        pending.remove(request)
+                        result.complete(null)
+                    }, 2500L)
+                }
+            }) result.complete(null)
+        return result
+    }
+
+    private fun stopMotion() {
+        pending.forEach { it.result.complete(null) }
+        pending.clear()
+        motionWindow?.let { runCatching { renderer.value.detach(it) } }
+        motionWindow = null
+        motionEncoder?.let { runCatching { it.close() } }
+        motionEncoder = null
+        motionSource = null
+        motionStyle = null
+        motionReady = false
+    }
+
+    private fun failMotion(error: Throwable) {
+        Log.w("ClassyCam", "Motion unavailable; still capture remains active", error)
+        stopMotion()
+        motionUnavailable = true
+    }
+
+    private fun drainMotion() {
+        val encoder = motionEncoder ?: return
+        try {
+            encoder.drain()
+            motionReady = encoder.ready
+            val requests = pending.iterator()
+            while (requests.hasNext()) {
+                val request = requests.next()
+                if (request.result.isDone) requests.remove()
+                else if (encoder.finished(request.timestamp)) {
+                    request.result.complete(encoder.clip(request.timestamp))
+                    requests.remove()
+                }
+            }
+        } catch (error: Exception) {
+            failMotion(error)
+        }
+    }
+
+    private fun prepareMotion(size: Size, current: Settings, zoom: Float, timestamp: Long): MotionTarget? {
+        if (video || !motionEnabled) {
+            if (motionEncoder != null) stopMotion()
+            return null
+        }
+        // Do not include the transient flash-lit flag: the captured light
+        // changing naturally during exposure belongs in the motion.
+        val style = current.copy(flashLit = false) to zoom
+        if (motionEncoder != null && (motionSource != size || motionStyle != style)) stopMotion()
+        if (motionUnavailable) return null
+        return try {
+            if (motionEncoder == null) {
+                val encoder = MotionEncoder(motionSize(size))
+                motionEncoder = encoder
+                motionWindow = renderer.value.window(encoder.input)
+                motionSource = size
+                motionStyle = style
+            }
+            drainMotion()
+            val encoder = motionEncoder
+            val window = motionWindow
+            if (encoder != null && window != null && encoder.wantsFrame(timestamp))
+                MotionTarget(window, encoder.size, timestamp) else null
+        } catch (error: Exception) {
+            failMotion(error)
+            null
+        }
+    }
+
     override fun onInputSurface(request: SurfaceRequest) {
         if (closing) {
             request.willNotProvideSurface()
             return
         }
         try {
+            stopMotion()
+            motionUnavailable = false
             val id = renderer.value.input()
             val texture = SurfaceTexture(id)
             texture.setDefaultBufferSize(request.resolution.width, request.resolution.height)
@@ -63,10 +173,18 @@ class ViewfinderEffect(look: Look, compatibility: Boolean, private val video: Bo
                         if (outputs.isEmpty() || frame.timestamp == previous && previous > 0) return@setOnFrameAvailableListener
                         previous = frame.timestamp
                         frame.getTransformMatrix(raw)
+                        val current = settings
+                        val zoom = cropZoom
+                        var target = prepareMotion(outputs.keys.first().size, current, zoom, frame.timestamp)
                         for ((output, window) in outputs) {
                             output.updateTransformMatrix(matrix, raw)
-                            renderer.value.preview(window, output.size, id, matrix, settings, label,
-                                cropZoom, if (video) frame.timestamp else 0L)
+                            val motionOk = renderer.value.preview(window, output.size, id, matrix, current, label,
+                                zoom, if (video) frame.timestamp else 0L, target)
+                            if (target != null) {
+                                if (motionOk) drainMotion()
+                                else failMotion(IllegalStateException("Could not render Motion frame"))
+                                target = null
+                            }
                         }
                         val now = SystemClock.elapsedRealtime()
                         frames++
@@ -82,12 +200,16 @@ class ViewfinderEffect(look: Look, compatibility: Boolean, private val video: Bo
                         }
                     } catch (e: Exception) {
                         active = null
+                        stopMotion()
                         failure(e)
                     }
                 }
             }, handler)
             request.provideSurface(surface, executor) {
-                if (texture === active) active = null
+                if (texture === active) {
+                    active = null
+                    stopMotion()
+                }
                 surface.release()
                 texture.release()
                 glDeleteTextures(1, intArrayOf(id), 0)
@@ -113,12 +235,14 @@ class ViewfinderEffect(look: Look, compatibility: Boolean, private val video: Bo
 
     private fun release(output: SurfaceOutput) {
         outputs.remove(output)?.let { renderer.value.detach(it) }
+        if (outputs.isEmpty()) stopMotion()
         output.close()
     }
 
     override fun close() {
         handler.post {
             closing = true
+            stopMotion()
             outputs.keys.toList().forEach(::release)
             finishIfIdle()
         }

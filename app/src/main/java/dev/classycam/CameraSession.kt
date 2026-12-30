@@ -34,11 +34,11 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.Observer
 import java.io.Closeable
 import java.io.IOException
-import java.nio.channels.Channels
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.hypot
 import kotlin.math.min
 
@@ -104,6 +104,8 @@ class CameraSession(
     private var mirror = false
     private var photoRenderer: Renderer? = null
     var lastSaveMs by mutableLongStateOf(0)
+        private set
+    var lastMotionUri: Uri? = null
         private set
     var problem by mutableStateOf<String?>(null)
         private set
@@ -328,6 +330,7 @@ class CameraSession(
 
     internal fun shoot(settings: Settings, flash: Int, screen: ImageCapture.ScreenFlash?, collectPair: Boolean,
                        booth: PhotoBooth? = null, complete: (Result<Uri>) -> Unit) {
+        lastMotionUri = null
         val still = capture
         if (closed || !ready || framing || still == null) {
             complete(Result.failure(IOException("Camera is not ready")))
@@ -347,11 +350,18 @@ class CameraSession(
         still.flashMode = mode
         still.takePicture(photos, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
+                val motion = if (booth == null && processor.motionEnabled && processor.motionReady)
+                    processor.captureMotion(image.imageInfo.timestamp) else null
+                var motionUri: Uri? = null
                 val result = runCatching {
-                    image.use { frame ->
-                        val label = settings.label(now)
+                    val label = settings.label(now)
+                    var pair: Result<SourcePhoto>? = null
+                    // Release the camera's ImageProxy before waiting for post-roll,
+                    // or a constrained HAL could stop issuing preview frames.
+                    val output = image.use { frame ->
+                        if (collectPair) pair = runCatching { sourcePhoto(frame) }
                         val source = frame.toBitmap()
-                        val output = try {
+                        try {
                             val gl = photoRenderer ?: Renderer(look, live = false).also { photoRenderer = it }
                             val lit = mode == ImageCapture.FLASH_MODE_ON || mode == ImageCapture.FLASH_MODE_SCREEN ||
                                 (mode == ImageCapture.FLASH_MODE_AUTO && flashAt == frame.imageInfo.timestamp)
@@ -360,23 +370,37 @@ class CameraSession(
                         } finally {
                             source.recycle()
                         }
-                        val photo = try {
-                            booth?.add(output, label)
-                            save(context, output, now)
-                        } finally {
-                            output.recycle()
-                        }
-                        if (collectPair) try {
-                            saveSource(context, frame, now)
-                        } catch (error: Exception) {
-                            throw PairSaveException(error)
-                        }
-                        photo
                     }
+                    val photo = try {
+                        booth?.add(output, label)
+                        // The still is never lost when Motion hasn't warmed up,
+                        // the stream is interrupted, or the encoder/export fails.
+                        val clip = try { motion?.get(2700L, TimeUnit.MILLISECONDS) }
+                            catch (error: Exception) {
+                                Log.w("ClassyCam", "Motion interrupted", error)
+                                null
+                            }
+                        motionUri = if (clip != null) try {
+                            saveMotionPhoto(context, output, now, clip)
+                        } catch (error: Exception) {
+                            Log.w("ClassyCam", "Motion save failed; keeping still", error)
+                            null
+                        } else null
+                        motionUri ?: save(context, output, now)
+                    } finally {
+                        output.recycle()
+                    }
+                    pair?.let {
+                        try { saveSource(context, it.getOrThrow(), now) }
+                        catch (error: Exception) { throw PairSaveException(error, photo) }
+                    }
+                    photo
                 }
+                motion?.cancel(false)
                 val elapsed = SystemClock.elapsedRealtime() - start
                 if (closed || result.isFailure || look.lowMemory) releaseRenderer()
                 main.execute {
+                    lastMotionUri = motionUri
                     if (result.isSuccess) {
                         lastSaveMs = elapsed
                         Log.i("ClassyCam", "Capture to saved JPEG: $elapsed ms")
@@ -411,24 +435,28 @@ class CameraSession(
     }
 }
 
-class PairSaveException(error: Exception) : IOException("Source JPEG not saved", error)
+class PairSaveException(error: Exception, val photo: Uri? = null) : IOException("Source JPEG not saved", error)
 
-private fun saveSource(context: Context, image: ImageProxy, now: LocalDateTime) {
+private data class SourcePhoto(val bytes: ByteArray, val rotation: Int)
+
+private fun sourcePhoto(image: ImageProxy): SourcePhoto {
     check(image.format == ImageFormat.JPEG)
-    val bytes = image.planes.single().buffer.asReadOnlyBuffer().apply { rewind() }
+    val buffer = image.planes.single().buffer.asReadOnlyBuffer().apply { rewind() }
+    return SourcePhoto(ByteArray(buffer.remaining()).also(buffer::get), image.imageInfo.rotationDegrees)
+}
+
+private fun saveSource(context: Context, source: SourcePhoto, now: LocalDateTime) {
     publish(context, now, "_source") { uri ->
         val resolver = context.contentResolver
         checkNotNull(resolver.openOutputStream(uri)).use { stream ->
-            val channel = Channels.newChannel(stream)
-            while (bytes.hasRemaining()) channel.write(bytes)
+            stream.write(source.bytes)
         }
         // CameraX sometimes supplies rotation separately from the JPEG's EXIF tag.
         checkNotNull(resolver.openFileDescriptor(uri, "rw")).use { file ->
             val exif = ExifInterface(file.fileDescriptor)
-            val rotation = image.imageInfo.rotationDegrees
-            if (rotation != exif.rotationDegrees) {
+            if (source.rotation != exif.rotationDegrees) {
                 exif.resetOrientation()
-                exif.rotate(rotation)
+                exif.rotate(source.rotation)
                 exif.saveAttributes()
             }
         }

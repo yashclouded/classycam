@@ -48,7 +48,7 @@ private fun shader(type: Int, code: String): Int {
 
 // Each instance owns one thread's EGL context. A still readback cannot stall the preview queue.
 class Renderer(private val look: Look, private val live: Boolean, legacySampler: Boolean = false,
-               videoRotation: Int = 0, videoMirror: Boolean = false) : Closeable {
+               videoRotation: Int = 0, videoMirror: Boolean = false, recordable: Boolean = false) : Closeable {
     private val display = eglGetDisplay(EGL_DEFAULT_DISPLAY)
     private val config: EGLConfig
     private val context: android.opengl.EGLContext
@@ -112,7 +112,13 @@ class Renderer(private val look: Look, private val live: Boolean, legacySampler:
             EGL_SURFACE_TYPE, EGL_PBUFFER_BIT or EGL_WINDOW_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE
         )
-        check(eglChooseConfig(display, attributes, 0, configs, 0, 1, IntArray(1), 0))
+        // Encoder input windows need a recordable EGL config. Still preview
+        // remains available if this device exposes only the original config.
+        val count = IntArray(1)
+        val recordingAttributes = attributes.copyOf(attributes.size - 1) + intArrayOf(0x3142, 1, EGL_NONE)
+        if (!recordable || !eglChooseConfig(display, recordingAttributes, 0, configs, 0, 1, count, 0) || count[0] == 0) {
+            check(eglChooseConfig(display, attributes, 0, configs, 0, 1, count, 0) && count[0] > 0)
+        }
         config = checkNotNull(configs[0])
         context = eglCreateContext(display, config, EGL_NO_CONTEXT,
             intArrayOf(EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE), 0)
@@ -232,7 +238,7 @@ class Renderer(private val look: Look, private val live: Boolean, legacySampler:
     }
 
     fun preview(window: EGLSurface, size: Size, input: Int, matrix: FloatArray, settings: Settings,
-                label: String, cropZoom: Float, timestamp: Long = 0L) {
+                label: String, cropZoom: Float, timestamp: Long = 0L, motion: MotionTarget? = null): Boolean {
         current(window)
         val w = if (swapAxes) size.height else size.width
         val h = if (swapAxes) size.width else size.height
@@ -259,9 +265,28 @@ class Renderer(private val look: Look, private val live: Boolean, legacySampler:
             draw(w, h, identity, settings, label, 1f)
             glActiveTexture(GL_TEXTURE6)
         }
+        // Copy the finished preview BEFORE its swap, without rerunning the
+        // effects or reading frames back to the CPU. Both surfaces share EGL.
+        val motionOk = if (motion == null) true else try {
+            check(eglMakeCurrent(display, motion.window, window, context))
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, 0)
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0)
+            glBlitFramebuffer(0, 0, size.width, size.height, 0, 0,
+                motion.size.width, motion.size.height, GL_COLOR_BUFFER_BIT, GL_LINEAR)
+            checkGl()
+            check(EGLExt.eglPresentationTimeANDROID(display, motion.window, motion.timestamp))
+            check(eglSwapBuffers(display, motion.window))
+            true
+        } catch (_: Exception) {
+            // A codec/EGL failure must never take the still camera down.
+            false
+        } finally {
+            current(window)
+        }
         // Keep the camera clock through the GPU pass for video and audio sync.
         if (timestamp > 0L) EGLExt.eglPresentationTimeANDROID(display, window, timestamp)
         check(eglSwapBuffers(display, window)) { "Preview surface unavailable" }
+        return motionOk
     }
 
     fun photo(source: Bitmap, crop: Rect, rotation: Int, mirror: Boolean, settings: Settings, label: String, cropZoom: Float = 1f): Bitmap {
