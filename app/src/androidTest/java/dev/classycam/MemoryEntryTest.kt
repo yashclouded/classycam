@@ -2,6 +2,7 @@ package dev.classycam
 
 import android.Manifest.permission.CAMERA
 import android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -17,9 +18,22 @@ class MemoryEntryTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     private fun waitFor(vararg labels: String, visibleText: Boolean = false): AccessibilityNodeInfo {
-        val deadline = SystemClock.uptimeMillis() + 6_000
+        val automation = instrumentation.uiAutomation
+        val info = automation.serviceInfo
+        if (info.flags and AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS == 0) {
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            automation.serviceInfo = info
+        }
+        val deadline = SystemClock.uptimeMillis() + 20_000
         do {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
+            val root = automation.rootInActiveWindow
+            // On a fresh device Android's full-screen tutorial covers the app. Never
+            // accept arbitrary dialogs (especially permission prompts) on its behalf.
+            if (root?.packageName?.toString() == "android" &&
+                root.findAccessibilityNodeInfosByViewId("android:id/immersive_cling_title").isNotEmpty()) {
+                root.findAccessibilityNodeInfosByViewId("android:id/ok").singleOrNull()
+                    ?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
             fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
                 if (node == null) return null
                 val value = if (visibleText) node.text else node.contentDescription
@@ -34,6 +48,14 @@ class MemoryEntryTest {
         throw AssertionError("Missing UI: ${labels.joinToString()}")
     }
 
+    // Material buttons may expose their label on a child of the actual click target.
+    private fun click(vararg labels: String) {
+        var target: AccessibilityNodeInfo? = waitFor(*labels)
+        while (target != null && !target.isClickable) target = target.parent
+        assertTrue("No clickable control for " + labels.joinToString(),
+            target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+    }
+
     @Test fun motionToggleReturnsToStillModeWithoutTakingAPhoto() {
         val context = instrumentation.targetContext
         assumeTrue(context.checkSelfPermission(CAMERA) == PackageManager.PERMISSION_GRANTED)
@@ -42,10 +64,9 @@ class MemoryEntryTest {
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         try {
-            assertTrue(waitFor("Motion photo off").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            click("Motion photo off")
             // Encoder warmup may end in either readiness or a supported still-only fallback.
-            val enabled = waitFor("Motion photo ready", "Motion photo unavailable", "Motion photo warming")
-            assertTrue(enabled.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            click("Motion photo ready", "Motion photo unavailable", "Motion photo warming")
             waitFor("Motion photo off")
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
@@ -57,7 +78,7 @@ class MemoryEntryTest {
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
         try {
-            assertTrue(waitFor("Open memory rolls").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            click("Open memory rolls")
             waitFor("Memory rolls", visibleText = true)
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
