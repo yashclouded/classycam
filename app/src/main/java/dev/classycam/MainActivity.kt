@@ -177,6 +177,7 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
     var flash by rememberSaveable { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
     var timer by rememberSaveable { mutableIntStateOf(0) }
     var collectPair by rememberSaveable { mutableStateOf(false) }
+    var motion by rememberSaveable { mutableStateOf(false) }
     var showMemories by rememberSaveable { mutableStateOf(false) }
     var showPersonal by rememberSaveable { mutableStateOf(false) }
     if (showMemories) {
@@ -230,6 +231,7 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
     var boothOptions by rememberSaveable { mutableStateOf(false) }
     var boothFrame by remember { mutableIntStateOf(0) }
     val busy = saving || countdown > 0 || recording || boothFrame > 0
+    var foreground by remember(owner) { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     BackHandler(recording) { movie?.stop() }
     BackHandler(gallery != null) { if (!saving) selected = null }
 
@@ -268,7 +270,10 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
         }
         displays.registerDisplayListener(listener, null)
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) foreground = true
             if (event == Lifecycle.Event.ON_PAUSE) {
+                foreground = false
+                camera.processor.motionEnabled = false
                 cancelTimer()
                 camera.movie?.stop()
                 if (camera.torch) camera.light(false)
@@ -285,6 +290,7 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
         if (gallery == null) preview.doOnLayout { camera.start(owner, preview, rotation) }
         onDispose {
             cancelTimer()
+            camera.processor.motionEnabled = false
             camera.close()
         }
     }
@@ -292,6 +298,8 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
         val lit = if (video) camera.torch else camera.flashAvailable && flash != ImageCapture.FLASH_MODE_OFF &&
             (camera.screenFlash || flash == ImageCapture.FLASH_MODE_ON)
         camera.processor.settings = settings.copy(flashLit = lit)
+        camera.processor.motionEnabled = motion && foreground && !video && gallery == null &&
+            boothFrame == 0 && !shelf && !dialog && !details
     }
     LaunchedEffect(camera, settings.preset, settings.matchLens, settings.manualZoom) { camera.setFraming() }
     LaunchedEffect(camera, settings.stamp, settings.order, settings.showTime, settings.date) {
@@ -325,14 +333,17 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
         }
     }
 
-    fun completed(result: Result<Uri>, index: (Uri, String) -> Unit) {
+    fun completed(result: Result<Uri>, index: (Uri, String) -> Unit, requestedMotion: Boolean = false) {
         val uri = result.getOrNull() ?: (result.exceptionOrNull() as? PairSaveException)?.photo
-        if (uri != null) index(uri, "photo")
+        val animated = uri != null && uri == camera.lastMotionUri
+        if (uri != null) index(uri, if (animated) "motion" else "photo")
         saving = false
         result.exceptionOrNull()?.let { Log.e("ClassyCam", "Save failed", it) }
         val message = when {
             result.exceptionOrNull() is PairSaveException -> "Photo saved. Couldn’t save the original JPEG."
             result.isFailure -> "Photo not saved. Check free space and photo access."
+            animated -> if (collectPair) "Motion photo and original JPEG saved" else "Motion photo saved"
+            requestedMotion -> "Still saved. Motion was unavailable for this shot."
             collectPair && gallery == null -> "Photo and original JPEG saved"
             Build.VERSION.SDK_INT >= 29 -> "Saved to Pictures/ClassyCam"
             else -> "Saved to Photos"
@@ -425,13 +436,27 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
                 if (camera.ready) movie?.start(mic) { indexMedia(it, "video") }
             } else {
                 saving = true
-                camera.shoot(options, flash, screen.screenFlash, collectPair) { completed(it, indexMedia) }
+                val requestedMotion = motion
+                camera.shoot(options, flash, screen.screenFlash, collectPair) { completed(it, indexMedia, requestedMotion) }
             }
         }
     }
 
     val rail = @Composable { wide: Boolean ->
         if (gallery == null) {
+            if (!video) {
+                val state = when {
+                    !motion -> "off"
+                    camera.processor.motionUnavailable -> "unavailable"
+                    camera.processor.motionReady -> "ready"
+                    else -> "warming"
+                }
+                CameraKey(R.drawable.motion, when (state) {
+                    "unavailable" -> "STILL"
+                    "warming" -> "WARMING"
+                    else -> "MOTION"
+                }, "Motion photo $state", !busy, motion && !camera.processor.motionUnavailable) { motion = !motion }
+            }
             val off = !camera.flashAvailable || if (video) !camera.torch else flash == ImageCapture.FLASH_MODE_OFF
             val auto = !video && !camera.screenFlash && flash == ImageCapture.FLASH_MODE_AUTO
             val mode = when { !camera.flashAvailable -> "unavailable"; off -> "off"; auto -> "auto"; else -> "on" }
