@@ -398,10 +398,14 @@ private fun Playback(uri: Uri, loop: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var failed by remember(uri) { mutableStateOf(false) }
-    val video = remember(uri) {
+    val video = remember(uri, owner, loop) {
         VideoView(context).apply {
             if (!loop) setMediaController(MediaController(context).also { it.setAnchorView(this) })
-            setOnPreparedListener { player -> player.isLooping = loop; start() }
+            setOnPreparedListener { player ->
+                player.isLooping = loop
+                // Preparation can finish after ON_PAUSE or the view has been removed.
+                if (isAttachedToWindow && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) start()
+            }
             setOnErrorListener { _, _, _ -> failed = true; true }
             setVideoURI(uri)
         }
@@ -409,7 +413,12 @@ private fun Playback(uri: Uri, loop: Boolean, modifier: Modifier) {
     DisposableEffect(video, owner) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) video.pause() }
         owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer); video.stopPlayback() }
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            video.setOnPreparedListener(null)
+            video.setOnErrorListener(null)
+            video.stopPlayback()
+        }
     }
     if (failed) Text("This video is unavailable", color = archiveMuted)
     else AndroidView(factory = { video }, modifier = modifier)
