@@ -78,11 +78,11 @@ import java.util.Locale
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.roundToInt
 
-internal val ember = Color(0xffff6b30)
-internal val paper = Color(0xfffff4de)
-internal val ink = Color(0xff121210)
-internal val muted = Color(0xffbebcb2)
-internal val panel = Color(0xff282824)
+internal val ember = Color(0xffd0dead)
+internal val paper = Color(0xfff7f5ef)
+internal val ink = Color(0xff151917)
+internal val muted = Color(0xffbac1b9)
+internal val panel = Color(0xff202522)
 
 class MainActivity : ComponentActivity() {
     private val permissions = if (Build.VERSION.SDK_INT <= 28) arrayOf(CAMERA, WRITE_EXTERNAL_STORAGE) else arrayOf(CAMERA)
@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
             var browseWithoutCamera by rememberSaveable { mutableStateOf(false) }
             MaterialTheme(colorScheme = darkColorScheme(primary = ember, onPrimary = ink,
                 background = ink, surface = panel, onSurface = paper, onBackground = paper,
-                secondaryContainer = Color(0xff73361f), onSecondaryContainer = paper,
+                secondaryContainer = Color(0xff45553a), onSecondaryContainer = paper,
                 surfaceVariant = Color(0xff474640), onSurfaceVariant = muted, outline = muted)) {
                 Surface(Modifier.fillMaxSize(), color = ink, contentColor = paper) {
                     if (browseWithoutCamera) {
@@ -566,7 +566,8 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
                 else requestMic.launch(RECORD_AUDIO)
             },
             zoom = { setZoom((settings.manualZoom ?: camera.zoom) + it) },
-            openRolls = { if (!busy) showMemories = true }, activeRollName = library.activeRoll?.name)
+            openRolls = { if (!busy) showMemories = true }, activeRollName = library.activeRoll?.name,
+            activeCameraName = library.activeCamera?.name)
     }
     if (camera.screenFlash && saving) AndroidView({ screen }, Modifier.fillMaxSize())
     if (shelf) CameraShelf(look.presets, settings.preset, ::choose,
