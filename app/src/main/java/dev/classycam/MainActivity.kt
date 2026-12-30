@@ -84,6 +84,11 @@ internal val ink = Color(0xff151917)
 internal val muted = Color(0xffbac1b9)
 internal val panel = Color(0xff202522)
 
+class ClassyCamApplication : android.app.Application() {
+    // A save may finish on the old activity after rotation. All activities must see one index.
+    internal val library by lazy { MemoryStore(this) }
+}
+
 class MainActivity : ComponentActivity() {
     private val permissions = if (Build.VERSION.SDK_INT <= 28) arrayOf(CAMERA, WRITE_EXTERNAL_STORAGE) else arrayOf(CAMERA)
     private fun granted() = permissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -107,7 +112,7 @@ class MainActivity : ComponentActivity() {
             val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                 allowed = granted()
             }
-            val library = remember { MemoryStore(applicationContext) }
+            val library = (application as ClassyCamApplication).library
             var browseWithoutCamera by rememberSaveable { mutableStateOf(false) }
             MaterialTheme(colorScheme = darkColorScheme(primary = ember, onPrimary = ink,
                 background = ink, surface = panel, onSurface = paper, onBackground = paper,
@@ -174,10 +179,13 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
         if (!granted) Toast.makeText(context, "Microphone off. Video will be silent.", Toast.LENGTH_SHORT).show()
     }
     var selected by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var flash by rememberSaveable { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
+    var flash by rememberSaveable { mutableIntStateOf(if (look.presets[settings.preset].flash)
+        ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF) }
     var timer by rememberSaveable { mutableIntStateOf(0) }
     var collectPair by rememberSaveable { mutableStateOf(false) }
     var motion by rememberSaveable { mutableStateOf(false) }
+    var boothLayout by rememberSaveable { mutableStateOf(BoothLayout.GRID) }
+    var boothSeconds by rememberSaveable { mutableIntStateOf(3) }
     var showMemories by rememberSaveable { mutableStateOf(false) }
     var showPersonal by rememberSaveable { mutableStateOf(false) }
     if (showMemories) {
@@ -226,8 +234,6 @@ private fun CameraScreen(window: android.view.Window, library: MemoryStore, rota
     val scope = rememberCoroutineScope()
     val movie = camera.movie
     val recording = movie?.active == true
-    var boothLayout by rememberSaveable { mutableStateOf(BoothLayout.GRID) }
-    var boothSeconds by rememberSaveable { mutableIntStateOf(3) }
     var boothOptions by rememberSaveable { mutableStateOf(false) }
     var boothFrame by remember { mutableIntStateOf(0) }
     val busy = saving || countdown > 0 || recording || boothFrame > 0
