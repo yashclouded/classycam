@@ -58,6 +58,16 @@ Open **Menu → Color test** on Amber. Choose A, B or Tie for each of 30 shots. 
 | Midnight | 29 mm | 8 MP | Blue hour, cobalt shadows and peach highlights |
 | Throwback | 31 mm | 5 MP | Sun-faded colors, a warm edge leak and coarse grain |
 
+## Photo booth
+
+Photo booth is available in [builds from source](#personal-release-and-rebuilding). The linked 0.6 APK predates this feature.
+
+In **Photo** mode, open **Menu → Start booth** for a four-shot grid. The countdown starts immediately and runs for three seconds before each shot. Use **Options** to choose from 15 layouts with two to nine shots and set the countdown from 1 to 10 seconds. The regular shutter timer stays independent.
+
+The camera saves each photo with your current look and makes a separate sepia print. Each cell crops from the center, so keep faces near the middle. **DATE** stamps the photo and its cropped cell separately. **Save original JPEG** adds one source file per shot.
+
+During a countdown, tap **Cancel**, press the shutter, or use Back to stop. Leaving the app also stops the sequence. Completed photos stay in your gallery. Only a complete set produces a print.
+
 ## Processing and privacy
 
 All looks are hand-tuned. Edit the [JSON presets](app/src/main/assets) and rebuild to adjust them. Each builds a 33³ RGB table. The red, green and blue arrays specify nine output levels for evenly spaced input luminances, in 8-bit units. Values above 255 let Party clip highlights early. Foliage and sky control the RGB shifts for green and blue subjects. Warm protection reduces color casts on muted orange tones, including skin. This adjustment is part of the grade. Face glow remains independent. Bloom samples two radii and halation adds a warm fringe to the darker side of bright edges. The [color pass](app/src/main/assets/grade.frag) and [finishing pass](app/src/main/assets/finish.frag) run on the GPU for preview, photos, gallery and video. Small inputs retain their resolution. After color and face lighting come bloom, vignette, fringing, optional leaks, shadow-weighted luminance and chroma noise, mild sharpening and the [DSEG](app/src/main/assets/DSEG-LICENSE.txt) stamp. The final JPEG uses quality 90.
@@ -67,6 +77,10 @@ All looks are hand-tuned. Edit the [JSON presets](app/src/main/assets) and rebui
 The APK includes the [float16 model bundle, revision 1](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) with SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`. See the [model card](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker), [MediaPipe license](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE) and [research and look cards](docs/research.md). No network permissions or statistics transport services are enabled. MediaPipe can log a missing transport backend locally. Gallery backup settings belong to the device.
 
 ## Verification
+
+The Photo booth build passed all 17 Android tests on an Android 15 ARM64 emulator, including the optional photo and calibration tests. The booth test checks frame order, date placement and saved JPEG dimensions for all 15 layouts. Camera checks covered Grid at 3 seconds, Nine-up at 1 second and Pair at 10 seconds, plus cancellation and saving original JPEGs.
+
+### 0.6 release
 
 The Android 15 ARM64 emulator with host graphics passed all 16 instrumentation tests, including the optional photo and calibration sets. Debug lint reported 0 errors, 16 warnings and 2 hints. All three offline Python calibration tests passed. Preview versus still tests with rotation, mirroring and the legacy sampler had mean errors below 0.01 on a 0–255 scale. Nine of twelve calibration PNGs matched 0.5 byte for byte. In each of the other three, one channel of one pixel changed by one level.
 

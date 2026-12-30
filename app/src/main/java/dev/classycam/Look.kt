@@ -17,6 +17,8 @@ import kotlin.math.roundToInt
 
 const val LUT_SIZE = 33
 
+internal fun stampMargin(shortSide: Int) = 0.024f * shortSide
+
 class Preset(preset: JSONObject) {
     private fun JSONObject.number(key: String) = getDouble(key).toFloat()
     val name: String = preset.getString("name")

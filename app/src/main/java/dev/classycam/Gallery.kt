@@ -58,6 +58,7 @@ private fun decode(look: Look, uri: Uri, preview: Boolean): Original {
     open().use { BitmapFactory.decodeStream(it, null, options) }
     require(options.outWidth > 0 && options.outHeight > 0)
     options.inJustDecodeBounds = false
+    options.inSampleSize = 1
     options.inPreferredColorSpace = srgb
     while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > limit ||
         options.outWidth.toLong() * options.outHeight / options.inSampleSize / options.inSampleSize > look.pixelLimit) {
